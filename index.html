@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KNN Movie Genre Classifier</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; padding: 0; background: #f4f4f4; }
+    #container { max-width: 900px; margin: 30px auto; background: #fff; padding: 24px; border-radius: 8px; box-shadow: 0 2px 8px #0001; }
+    #controls { margin-bottom: 16px; }
+    #controls label { margin-right: 8px; }
+    #canvas { background: #fafafa; border: 1px solid #ccc; border-radius: 6px; display: block; margin: 0 auto 16px auto; }
+    #legend { margin-top: 12px; }
+    .legend-item { display: inline-block; margin-right: 16px; }
+    .legend-color { display: inline-block; width: 16px; height: 16px; vertical-align: middle; margin-right: 4px; border-radius: 3px; }
+    #result { margin-top: 12px; font-weight: bold; }
+    button { margin-right: 8px; }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <h2>KNN Movie Genre Classifier</h2>
+    <div id="controls">
+      <label for="k">k:</label>
+      <select id="k">
+        <option>1</option>
+        <option>2</option>
+        <option>3</option>
+        <option>4</option>
+        <option>5</option>
+        <option>6</option>
+        <option>7</option>
+      </select>
+      <button id="classify">Classify</button>
+      <button id="reset">Reset</button>
+    </div>
+    <canvas id="canvas" width="700" height="500"></canvas>
+    <div id="legend"></div>
+    <div id="result"></div>
+  </div>
+  <script>
+// --- CSV DATA (first 50 lines for demo, replace with full for real use) ---
+const csvData = `movieId,title,genres\n1,Toy Story (1995),Adventure|Animation|Children|Comedy|Fantasy\n2,Jumanji (1995),Adventure|Children|Fantasy\n3,Grumpier Old Men (1995),Comedy|Romance\n4,Waiting to Exhale (1995),Comedy|Drama|Romance\n5,Father of the Bride Part II (1995),Comedy\n6,Heat (1995),Action|Crime|Thriller\n7,Sabrina (1995),Comedy|Romance\n8,Tom and Huck (1995),Adventure|Children\n9,Sudden Death (1995),Action\n10,GoldenEye (1995),Action|Adventure|Thriller\n11,"American President, The (1995)",Comedy|Drama|Romance\n12,Dracula: Dead and Loving It (1995),Comedy|Horror\n13,Balto (1995),Adventure|Animation|Children\n14,Nixon (1995),Drama\n15,Cutthroat Island (1995),Action|Adventure|Romance\n16,Casino (1995),Crime|Drama\n17,Sense and Sensibility (1995),Drama|Romance\n18,Four Rooms (1995),Comedy\n19,Ace Ventura: When Nature Calls (1995),Comedy\n20,Money Train (1995),Action|Comedy|Crime|Drama|Thriller\n21,Get Shorty (1995),Comedy|Crime|Thriller\n22,Copycat (1995),Crime|Drama|Horror|Mystery|Thriller\n23,Assassins (1995),Action|Crime|Thriller\n24,Powder (1995),Drama|Sci-Fi\n25,Leaving Las Vegas (1995),Drama|Romance\n26,Othello (1995),Drama\n27,Now and Then (1995),Children|Drama\n28,Persuasion (1995),Drama|Romance\n29,"City of Lost Children, The (Cité des enfants perdus, La) (1995)",Adventure|Drama|Fantasy|Mystery|Sci-Fi\n30,Shanghai Triad (Yao a yao yao dao waipo qiao) (1995),Crime|Drama\n31,Dangerous Minds (1995),Drama\n32,Twelve Monkeys (a.k.a. 12 Monkeys) (1995),Mystery|Sci-Fi|Thriller\n34,Babe (1995),Children|Drama\n36,Dead Man Walking (1995),Crime|Drama\n38,It Takes Two (1995),Children|Comedy\n39,Clueless (1995),Comedy|Romance\n40,"Cry, the Beloved Country (1995)",Drama\n41,Richard III (1995),Drama|War\n42,Dead Presidents (1995),Action|Crime|Drama\n43,Restoration (1995),Drama\n44,Mortal Kombat (1995),Action|Adventure|Fantasy\n45,To Die For (1995),Comedy|Drama|Thriller\n46,How to Make an American Quilt (1995),Drama|Romance\n47,Seven (a.k.a. Se7en) (1995),Mystery|Thriller\n48,Pocahontas (1995),Animation|Children|Drama|Musical|Romance\n49,When Night Is Falling (1995),Drama|Romance\n50,"Usual Suspects, The (1995)",Crime|Mystery|Thriller\n52,Mighty Aphrodite (1995),Comedy|Drama|Romance\n53,Lamerica (1994),Adventure|Drama`;
+
+// --- Parse CSV ---
+function parseCSV(data) {
+  const lines = data.trim().split('\n');
+  const headers = lines[0].split(',');
+  return lines.slice(1).map(line => {
+    // Handle quoted titles
+    let inQuotes = false, cur = '', arr = [], i = 0;
+    while (i < line.length) {
+      if (line[i] === '"') inQuotes = !inQuotes;
+      else if (line[i] === ',' && !inQuotes) { arr.push(cur); cur = ''; }
+      else cur += line[i];
+      i++;
+    }
+    arr.push(cur);
+    const obj = {};
+    headers.forEach((h, j) => obj[h] = arr[j]);
+    return obj;
+  });
+}
+
+// --- Genre List and Color Map ---
+const genreList = [
+  'Action','Adventure','Animation','Children','Comedy','Crime','Drama','Fantasy','Horror','Musical','Mystery','Romance','Sci-Fi','Thriller','War'
+];
+const genreColors = {
+  Action:    '#e6194b', Adventure: '#3cb44b', Animation: '#ffe119', Children: '#4363d8', Comedy: '#f58231',
+  Crime:     '#911eb4', Drama:     '#46f0f0', Fantasy:   '#f032e6', Horror:   '#bcf60c', Musical: '#fabebe',
+  Mystery:   '#008080', Romance:   '#e6beff', 'Sci-Fi':  '#9a6324', Thriller: '#fffac8', War:     '#800000'
+};
+
+// --- Assign 2D coordinates to genres (circle layout) ---
+const genreCoords = {};
+const R = 200, cx = 350, cy = 250;
+genreList.forEach((g, i) => {
+  const angle = 2 * Math.PI * i / genreList.length;
+  genreCoords[g] = [cx + R * Math.cos(angle), cy + R * Math.sin(angle)];
+});
+
+// --- Map movie to a point (average of its genres) ---
+function movieToPoint(movie) {
+  const genres = movie.genres.split('|').filter(g => genreCoords[g]);
+  if (!genres.length) return null;
+  let x = 0, y = 0;
+  genres.forEach(g => { x += genreCoords[g][0]; y += genreCoords[g][1]; });
+  x /= genres.length; y /= genres.length;
+  return { x, y, genres, title: movie.title };
+}
+
+// --- Main Data ---
+const movies = parseCSV(csvData).map(movieToPoint).filter(Boolean);
+
+// --- Draw Functions ---
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let unknownPoint = null, classified = false;
+
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // Draw genre anchors
+  for (const g of genreList) {
+    const [x, y] = genreCoords[g];
+    ctx.beginPath(); ctx.arc(x, y, 18, 0, 2*Math.PI);
+    ctx.fillStyle = genreColors[g]; ctx.globalAlpha = 0.18;
+    ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#888'; ctx.stroke();
+    ctx.font = '13px sans-serif'; ctx.fillStyle = '#222';
+    ctx.fillText(g, x-ctx.measureText(g).width/2, y+32);
+  }
+  // Draw movies
+  for (const m of movies) {
+    ctx.beginPath(); ctx.arc(m.x, m.y, 7, 0, 2*Math.PI);
+    ctx.fillStyle = genreColors[m.genres[0]] || '#333';
+    ctx.globalAlpha = 0.7;
+    ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#fff'; ctx.stroke();
+  }
+  // Draw unknown point
+  if (unknownPoint) {
+    ctx.beginPath(); ctx.arc(unknownPoint.x, unknownPoint.y, 10, 0, 2*Math.PI);
+    ctx.fillStyle = classified ? (genreColors[unknownPoint.genre] || '#000') : '#000';
+    ctx.globalAlpha = 0.9;
+    ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+  }
+}
+
+draw();
+
+// --- Legend ---
+const legendDiv = document.getElementById('legend');
+legendDiv.innerHTML = genreList.map(g => `<span class="legend-item"><span class="legend-color" style="background:${genreColors[g]}"></span>${g}</span>`).join(' ');
+
+// --- Canvas Click: Place Unknown Point ---
+canvas.addEventListener('click', e => {
+  if (classified) return;
+  const rect = canvas.getBoundingClientRect();
+  unknownPoint = {
+    x: e.clientX - rect.left,
+    y: e.clientY - rect.top
+  };
+  document.getElementById('result').textContent = '';
+  draw();
+});
+
+// --- KNN Classify ---
+function distance(a, b) {
+  return Math.sqrt((a.x-b.x)**2 + (a.y-b.y)**2);
+}
+
+document.getElementById('classify').onclick = function() {
+  if (!unknownPoint) return alert('Click on the graph to add an unknown point.');
+  const k = +document.getElementById('k').value;
+  // Find k nearest
+  const neighbors = movies.slice().sort((a,b) => distance(a,unknownPoint)-distance(b,unknownPoint)).slice(0,k);
+  // Count genres
+  const genreCount = {};
+  neighbors.forEach(n => n.genres.forEach(g => { genreCount[g] = (genreCount[g]||0)+1; }));
+  // Find majority genre
+  let max = 0, maj = null;
+  for (const g in genreCount) if (genreCount[g]>max) { max=genreCount[g]; maj=g; }
+  unknownPoint.genre = maj;
+  // List genres from neighbors
+  const neighborGenres = Array.from(new Set(neighbors.flatMap(n=>n.genres)));
+  classified = true;
+  draw();
+  document.getElementById('result').textContent = `Classified as: ${maj} (neighbors: ${neighborGenres.join(', ')})`;
+};
+
+document.getElementById('reset').onclick = function() {
+  unknownPoint = null; classified = false;
+  document.getElementById('result').textContent = '';
+  draw();
+};
+  </script>
+</body>
+</html>
