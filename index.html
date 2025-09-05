@@ -39,8 +39,15 @@
     <div id="result"></div>
   </div>
   <script>
-// --- CSV DATA (first 50 lines for demo, replace with full for real use) ---
-const csvData = `movieId,title,genres\n1,Toy Story (1995),Adventure|Animation|Children|Comedy|Fantasy\n2,Jumanji (1995),Adventure|Children|Fantasy\n3,Grumpier Old Men (1995),Comedy|Romance\n4,Waiting to Exhale (1995),Comedy|Drama|Romance\n5,Father of the Bride Part II (1995),Comedy\n6,Heat (1995),Action|Crime|Thriller\n7,Sabrina (1995),Comedy|Romance\n8,Tom and Huck (1995),Adventure|Children\n9,Sudden Death (1995),Action\n10,GoldenEye (1995),Action|Adventure|Thriller\n11,"American President, The (1995)",Comedy|Drama|Romance\n12,Dracula: Dead and Loving It (1995),Comedy|Horror\n13,Balto (1995),Adventure|Animation|Children\n14,Nixon (1995),Drama\n15,Cutthroat Island (1995),Action|Adventure|Romance\n16,Casino (1995),Crime|Drama\n17,Sense and Sensibility (1995),Drama|Romance\n18,Four Rooms (1995),Comedy\n19,Ace Ventura: When Nature Calls (1995),Comedy\n20,Money Train (1995),Action|Comedy|Crime|Drama|Thriller\n21,Get Shorty (1995),Comedy|Crime|Thriller\n22,Copycat (1995),Crime|Drama|Horror|Mystery|Thriller\n23,Assassins (1995),Action|Crime|Thriller\n24,Powder (1995),Drama|Sci-Fi\n25,Leaving Las Vegas (1995),Drama|Romance\n26,Othello (1995),Drama\n27,Now and Then (1995),Children|Drama\n28,Persuasion (1995),Drama|Romance\n29,"City of Lost Children, The (Cité des enfants perdus, La) (1995)",Adventure|Drama|Fantasy|Mystery|Sci-Fi\n30,Shanghai Triad (Yao a yao yao dao waipo qiao) (1995),Crime|Drama\n31,Dangerous Minds (1995),Drama\n32,Twelve Monkeys (a.k.a. 12 Monkeys) (1995),Mystery|Sci-Fi|Thriller\n34,Babe (1995),Children|Drama\n36,Dead Man Walking (1995),Crime|Drama\n38,It Takes Two (1995),Children|Comedy\n39,Clueless (1995),Comedy|Romance\n40,"Cry, the Beloved Country (1995)",Drama\n41,Richard III (1995),Drama|War\n42,Dead Presidents (1995),Action|Crime|Drama\n43,Restoration (1995),Drama\n44,Mortal Kombat (1995),Action|Adventure|Fantasy\n45,To Die For (1995),Comedy|Drama|Thriller\n46,How to Make an American Quilt (1995),Drama|Romance\n47,Seven (a.k.a. Se7en) (1995),Mystery|Thriller\n48,Pocahontas (1995),Animation|Children|Drama|Musical|Romance\n49,When Night Is Falling (1995),Drama|Romance\n50,"Usual Suspects, The (1995)",Crime|Mystery|Thriller\n52,Mighty Aphrodite (1995),Comedy|Drama|Romance\n53,Lamerica (1994),Adventure|Drama`;
+
+// --- Load CSV file dynamically ---
+let movies = [];
+fetch('movies_with_ratings.csv')
+  .then(response => response.text())
+  .then(csvData => {
+    movies = parseCSV(csvData).map(movieToPoint).filter(Boolean);
+    draw();
+  });
 
 // --- Parse CSV ---
 function parseCSV(data) {
@@ -87,28 +94,45 @@ function movieToPoint(movie) {
   let x = 0, y = 0;
   genres.forEach(g => { x += genreCoords[g][0]; y += genreCoords[g][1]; });
   x /= genres.length; y /= genres.length;
-  return { x, y, genres, title: movie.title };
+  // Add average_rating if present
+  return {
+    x,
+    y,
+    genres,
+    title: movie.title,
+    rating: movie.average_rating ? parseFloat(movie.average_rating) : null
+  };
 }
 
 // --- Main Data ---
-const movies = parseCSV(csvData).map(movieToPoint).filter(Boolean);
+// movies is now loaded asynchronously from CSV
 
+draw();
 // --- Draw Functions ---
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 let unknownPoint = null, classified = false;
 
 function draw() {
+  if (!Array.isArray(movies) || movies.length === 0) return;
   ctx.clearRect(0,0,canvas.width,canvas.height);
-  // Draw genre anchors
+  // Draw genre anchors with average rating on the canvas
   for (const g of genreList) {
     const [x, y] = genreCoords[g];
     ctx.beginPath(); ctx.arc(x, y, 18, 0, 2*Math.PI);
     ctx.fillStyle = genreColors[g]; ctx.globalAlpha = 0.18;
     ctx.fill(); ctx.globalAlpha = 1;
     ctx.strokeStyle = '#888'; ctx.stroke();
+    // Draw genre name
     ctx.font = '13px sans-serif'; ctx.fillStyle = '#222';
     ctx.fillText(g, x-ctx.measureText(g).width/2, y+32);
+    // Draw average rating next to genre name (outside the circle)
+    const avg = getGenreAverageRating(g);
+    if (avg !== null) {
+      ctx.font = '12px sans-serif'; ctx.fillStyle = '#444';
+      // Place the rating a bit further out from the genre name
+      ctx.fillText(`(${avg.toFixed(2)})`, x + ctx.measureText(g).width/2 + 28, y+32);
+    }
   }
   // Draw movies
   for (const m of movies) {
@@ -125,14 +149,42 @@ function draw() {
     ctx.globalAlpha = 0.9;
     ctx.fill(); ctx.globalAlpha = 1;
     ctx.strokeStyle = '#222'; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+    // Draw estimated rating if classified
+    if (classified && typeof unknownPoint.rating === 'number') {
+      ctx.font = '14px sans-serif'; ctx.fillStyle = '#111';
+      ctx.fillText(`~${unknownPoint.rating.toFixed(2)}`, unknownPoint.x + 14, unknownPoint.y - 14);
+    }
+    ctx.lineWidth = 1;
   }
 }
 
-draw();
-
 // --- Legend ---
 const legendDiv = document.getElementById('legend');
-legendDiv.innerHTML = genreList.map(g => `<span class="legend-item"><span class="legend-color" style="background:${genreColors[g]}"></span>${g}</span>`).join(' ');
+// Helper to compute average rating for a genre
+function getGenreAverageRating(genre) {
+  if (!Array.isArray(movies) || movies.length === 0) return null;
+  const genreMovies = movies.filter(m => m.genres.includes(genre) && m.rating !== null && !isNaN(m.rating));
+  if (genreMovies.length === 0) return null;
+  const avg = genreMovies.reduce((sum, m) => sum + m.rating, 0) / genreMovies.length;
+  return avg;
+}
+
+function updateLegend() {
+  legendDiv.innerHTML = genreList.map(g => {
+    const avg = getGenreAverageRating(g);
+    const ratingText = avg !== null ? ` (${avg.toFixed(2)})` : '';
+    return `<span class="legend-item"><span class="legend-color" style="background:${genreColors[g]}"></span>${g}${ratingText}</span>`;
+  }).join(' ');
+}
+
+// Update legend after movies are loaded
+fetch('movies_with_ratings.csv')
+  .then(response => response.text())
+  .then(csvData => {
+    movies = parseCSV(csvData).map(movieToPoint).filter(Boolean);
+    draw();
+    updateLegend();
+  });
 
 // --- Canvas Click: Place Unknown Point ---
 canvas.addEventListener('click', e => {
@@ -146,7 +198,9 @@ canvas.addEventListener('click', e => {
   draw();
 });
 
+
 // --- KNN Classify ---
+// Use 2D Euclidean distance for KNN
 function distance(a, b) {
   return Math.sqrt((a.x-b.x)**2 + (a.y-b.y)**2);
 }
@@ -154,7 +208,7 @@ function distance(a, b) {
 document.getElementById('classify').onclick = function() {
   if (!unknownPoint) return alert('Click on the graph to add an unknown point.');
   const k = +document.getElementById('k').value;
-  // Find k nearest
+  // Find k nearest using 2D distance
   const neighbors = movies.slice().sort((a,b) => distance(a,unknownPoint)-distance(b,unknownPoint)).slice(0,k);
   // Count genres
   const genreCount = {};
